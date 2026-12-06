@@ -1,0 +1,4 @@
+# 빌드/테스트용
+pyinstaller>=6.3
+pytest>=8.0
+# 리소스(아이콘, 기본 알람음)를 다시 만들 때만 필요: pillow, lameenc  (tools/make_assets.py)
