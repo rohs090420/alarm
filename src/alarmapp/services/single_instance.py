@@ -3,7 +3,8 @@
 * QLockFile 로 한 번에 하나의 프로세스만 "주 인스턴스"가 되게 한다
   (프로세스가 비정상 종료되어 남은 잠금 파일은 Qt 가 PID 로 확인해 정리).
 * 주 인스턴스는 QLocalServer 를 열어 둔다. 두 번째로 실행된 프로세스는 서버에 "show" 를
-  보내고 바로 종료하며, 주 인스턴스는 그 신호를 받아 창을 앞으로 띄운다.
+  보내고, 주 인스턴스가 "ok" 로 답하면(또는 잠시 기다려도 답이 없으면) 종료한다.
+  주 인스턴스는 그 신호를 받아 창을 앞으로 띄운다.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ from . import winapi
 log = logging.getLogger(__name__)
 
 MESSAGE_SHOW = b"show"
+MESSAGE_ACK = b"ok"
+ACK_TIMEOUT_MS = 1500
 
 
 def server_name(data_dir: Path) -> str:
@@ -67,7 +70,15 @@ class SingleInstance(QObject):
         socket.write(MESSAGE_SHOW)
         socket.flush()
         socket.waitForBytesWritten(1000)
+        # 기존 인스턴스가 받았다고 답할 때까지 잠깐 기다린다. 바로 끊으면 Windows 명명 파이프에서
+        # 메시지를 읽기 전에 연결이 닫힐 수 있고, 이 프로세스가 살아 있는 동안이어야
+        # AllowSetForegroundWindow 로 넘겨준 "창을 앞으로" 권한도 확실히 쓸 수 있다.
+        acked = socket.waitForReadyRead(ACK_TIMEOUT_MS) and MESSAGE_ACK in bytes(socket.readAll())
+        if not acked:
+            log.info("기존 인스턴스의 응답이 없습니다 (요청은 보냄)")
         socket.disconnectFromServer()
+        if socket.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+            socket.waitForDisconnected(500)
         return True
 
     def _on_connection(self) -> None:
@@ -82,6 +93,8 @@ class SingleInstance(QObject):
     def _read(self, conn: QLocalSocket) -> None:
         data = bytes(conn.readAll())
         if MESSAGE_SHOW in data:
+            conn.write(MESSAGE_ACK)
+            conn.flush()
             self.activated.emit()
 
     def release(self) -> None:

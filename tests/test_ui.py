@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -359,39 +363,92 @@ def test_autostart_registry_round_trip():
     autostart.set_enabled(False, winreg=reg)  # 이미 없어도 오류 없음
 
 
+SECOND_INSTANCE_SCRIPT = """
+import sys
+from PySide6.QtCore import QCoreApplication
+app = QCoreApplication([])
+from alarmapp.services.single_instance import SingleInstance
+print("primary" if SingleInstance(sys.argv[1]).acquire() else "secondary", flush=True)
+"""
+
+
+def _pump_until(qapp, done, timeout=20.0):
+    from PySide6.QtCore import QEventLoop
+
+    deadline = time.monotonic() + timeout
+    while not done() and time.monotonic() < deadline:
+        qapp.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
+        time.sleep(0.01)
+    return done()
+
+
 def test_single_instance_blocks_second_and_signals_first(qapp, tmp_path):
+    """두 번째 "프로세스"는 주 인스턴스가 되지 못하고, 첫 번째 인스턴스에 창 표시 요청을 보낸다."""
     from alarmapp.services.single_instance import SingleInstance
 
     first = SingleInstance(tmp_path)
     assert first.acquire()
     activated = []
     first.activated.connect(lambda: activated.append(True))
-    second = SingleInstance(tmp_path)
-    assert not second.acquire()
-    for _ in range(50):
-        qapp.processEvents()
-        if activated:
-            break
+
+    env = dict(os.environ)
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    env["PYTHONPATH"] = src + os.pathsep + env.get("PYTHONPATH", "")
+    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    proc = subprocess.Popen(
+        [sys.executable, "-c", SECOND_INSTANCE_SCRIPT, str(tmp_path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        assert _pump_until(qapp, lambda: proc.poll() is not None and activated)
+        out, err = proc.communicate(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    assert proc.returncode == 0, err
+    assert out.strip() == "secondary"
     assert activated
+
     first.release()
     third = SingleInstance(tmp_path)
     assert third.acquire()
     third.release()
 
 
+def test_single_instance_same_process(qapp, tmp_path):
+    from alarmapp.services import single_instance
+    from alarmapp.services.single_instance import SingleInstance
+
+    first = SingleInstance(tmp_path)
+    assert first.acquire()
+    activated = []
+    first.activated.connect(lambda: activated.append(True))
+    # 같은 스레드에서는 응답을 기다리는 동안 서버가 돌 수 없으므로 기다리지 않게 한다.
+    old = single_instance.ACK_TIMEOUT_MS
+    single_instance.ACK_TIMEOUT_MS = 0
+    try:
+        assert not SingleInstance(tmp_path).acquire()
+    finally:
+        single_instance.ACK_TIMEOUT_MS = old
+    assert _pump_until(qapp, lambda: bool(activated), timeout=10)
+    first.release()
+
+
 def test_ics_import(tmp_path):
     from alarmapp.services.ics_import import load_ics_file
 
     ics = tmp_path / "cal.ics"
-    ics.write_text(
+    ics.write_bytes(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
         "BEGIN:VEVENT\r\nUID:a\r\nSUMMARY:겨울 방학\r\nDTSTART;VALUE=DATE:20261221\r\nDTEND;VALUE=DATE:20270302\r\nEND:VEVENT\r\n"
         "BEGIN:VEVENT\r\nUID:b\r\nSUMMARY:결혼기념일\r\nDTSTART;VALUE=DATE:20260510\r\nDTEND;VALUE=DATE:20260511\r\n"
         "RRULE:FREQ=YEARLY\r\nEND:VEVENT\r\n"
         "BEGIN:VEVENT\r\nUID:c\r\nSUMMARY:시험\r\nDTSTART:20261215T090000\r\nDTEND:20261217T180000\r\nEND:VEVENT\r\n"
         "BEGIN:VEVENT\r\nUID:d\r\nSUMMARY:하루\r\nDTSTART;VALUE=DATE:20261009\r\nEND:VEVENT\r\n"
-        "END:VCALENDAR\r\n",
-        encoding="utf-8",
+        "END:VCALENDAR\r\n".encode("utf-8")
     )
     result = load_ics_file(ics)
     by_name = {h.name: h for h in result.holidays}
@@ -399,6 +456,22 @@ def test_ics_import(tmp_path):
     assert by_name["결혼기념일"].yearly and by_name["결혼기념일"].start == by_name["결혼기념일"].end
     assert (by_name["시험"].start, by_name["시험"].end) == (date(2026, 12, 15), date(2026, 12, 17))
     assert by_name["하루"].start == by_name["하루"].end == date(2026, 10, 9)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r", "\r\r\n"])
+def test_ics_import_tolerates_odd_newlines(newline):
+    """메모장 등에서 저장되어 줄바꿈이 CRLF 가 아니거나 BOM 이 붙은 파일도 읽는다."""
+    from alarmapp.services.ics_import import parse_ics
+
+    lines = [
+        "BEGIN:VCALENDAR", "VERSION:2.0",
+        "BEGIN:VEVENT", "UID:a", "SUMMARY:겨울 방학",
+        "DTSTART;VALUE=DATE:20261221", "DTEND;VALUE=DATE:20270302", "END:VEVENT",
+        "END:VCALENDAR", "",
+    ]
+    data = b"\xef\xbb\xbf" + newline.join(lines).encode("utf-8")
+    (holiday,) = parse_ics(data).holidays
+    assert (holiday.name, holiday.start, holiday.end) == ("겨울 방학", date(2026, 12, 21), date(2027, 3, 1))
 
 
 def test_ics_import_rejects_garbage(tmp_path):

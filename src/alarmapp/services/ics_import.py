@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -19,6 +20,18 @@ from ..core.models import HOLIDAY_KIND_PERSONAL, CustomHoliday
 log = logging.getLogger(__name__)
 
 MAX_SPAN_DAYS = 366
+_NEWLINES = re.compile(rb"\r*\n|\r")
+
+
+def _normalize(data: bytes) -> bytes:
+    """BOM 을 떼고 줄바꿈을 RFC 5545 의 CRLF 로 통일한다.
+
+    메모장 등으로 고쳐 저장한 파일에는 \\n, \\r, \\r\\r\\n 이 섞여 있을 수 있는데,
+    icalendar 는 줄 끝에 남은 \\r 을 값의 일부로 읽어 날짜 해석에 실패한다.
+    """
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+    return _NEWLINES.sub(b"\r\n", data)
 
 
 @dataclass
@@ -57,7 +70,7 @@ def parse_ics(data: bytes | str, kind: str = HOLIDAY_KIND_PERSONAL) -> IcsImport
     if isinstance(data, str):
         data = data.encode("utf-8")
     try:
-        calendar = Calendar.from_ical(data)
+        calendar = Calendar.from_ical(_normalize(data))
     except Exception as exc:
         raise ValueError(f"ICS 파일을 읽을 수 없습니다: {exc}") from exc
 
