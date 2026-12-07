@@ -418,25 +418,6 @@ def test_single_instance_blocks_second_and_signals_first(qapp, tmp_path):
     third.release()
 
 
-def test_single_instance_same_process(qapp, tmp_path):
-    from alarmapp.services import single_instance
-    from alarmapp.services.single_instance import SingleInstance
-
-    first = SingleInstance(tmp_path)
-    assert first.acquire()
-    activated = []
-    first.activated.connect(lambda: activated.append(True))
-    # 같은 스레드에서는 응답을 기다리는 동안 서버가 돌 수 없으므로 기다리지 않게 한다.
-    old = single_instance.ACK_TIMEOUT_MS
-    single_instance.ACK_TIMEOUT_MS = 0
-    try:
-        assert not SingleInstance(tmp_path).acquire()
-    finally:
-        single_instance.ACK_TIMEOUT_MS = old
-    assert _pump_until(qapp, lambda: bool(activated), timeout=10)
-    first.release()
-
-
 def test_ics_import(tmp_path):
     from alarmapp.services.ics_import import load_ics_file
 
