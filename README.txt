@@ -20,7 +20,7 @@
     AlarmApp.exe --data-dir D:\alarmdata  데이터 폴더를 직접 지정
     AlarmApp.exe --selftest report.json   자체 점검 후 결과를 JSON 으로 저장하고 종료
 
-[소스로 실행] (Python 3.11 이상)
+[소스로 실행] (Python 3.11 ~ 3.15, 64비트)
   python -m venv .venv
   .venv\Scripts\activate
   pip install -r requirements.txt
@@ -37,8 +37,8 @@
     build.bat --skip-tests  단위 테스트 생략
 
   build.bat 가 하는 일
-    1) Python 3.11 이상 확인, .venv 가상환경 생성
-    2) requirements.txt, requirements-dev.txt 설치 (PySide6, pygame, holidays,
+    1) Python 3.11 이상 확인(3.11 ~ 3.15 지원), .venv 가상환경 생성
+    2) requirements.txt, requirements-dev.txt 설치 (PySide6, pygame-ce, holidays,
        icalendar, PyInstaller, pytest)
     3) 단위 테스트 (pytest)
     4) PyInstaller 단일 exe 빌드
@@ -175,6 +175,14 @@
   - 백신이 exe 를 차단: PyInstaller 단일 exe 는 가끔 오탐됩니다. 직접 빌드했다면
     예외로 등록하세요.
   - 로그: %APPDATA%\AlarmApp\logs\alarmapp.log
+  - build.bat 2단계에서 "Failed to build 'pygame'" 또는 distutils.msvccompiler
+    오류: 원래 pygame 패키지는 Python 3.13 까지만 설치 파일이 있어 3.14 이상에서
+    컴파일을 시도하다 실패한 것입니다. 지금은 같은 사용법의 후속판인 pygame-ce 를
+    쓰므로 최신 소스로 build.bat 를 다시 실행하면 됩니다(남아 있는 원래 pygame 은
+    build.bat 가 자동으로 지웁니다). 계속 실패하면 .venv 폴더를 지우고 다시 실행하세요.
+  - OneDrive 동기화 폴더(바탕 화면, 문서 등)에서 빌드할 때 "액세스가 거부되었습니다"
+    (PermissionError, WinError 5/32) 가 나면 동기화가 파일을 잡고 있는 것입니다.
+    C:\alarm 처럼 OneDrive 밖의 폴더로 옮겨서 빌드하세요.
 
 
 --------------------------------------------------------------------------
@@ -195,7 +203,7 @@
       timefmt.py                   한국어 시간 표시
     services\
       storage.py                   JSON 저장소, 손상 파일 백업, mp3 복사
-      audio.py                     pygame.mixer 재생, 페이드 인, 대체 재생
+      audio.py                     pygame(-ce).mixer 재생, 페이드 인, 대체 재생
       scheduler_service.py         250ms 타이머로 스케줄러 구동
       autostart.py                 레지스트리 자동 실행
       single_instance.py           단일 인스턴스 (QLockFile + QLocalServer)

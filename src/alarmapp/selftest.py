@@ -182,6 +182,7 @@ def _check_audio() -> dict[str, Any]:
         raise AssertionError(f"대체 재생 실패: {result}")
     return {
         "pygame": pygame.version.ver,
+        "pygame_ce": bool(getattr(pygame, "IS_CE", False)),
         "sdl": ".".join(map(str, pygame.get_sdl_version())),
         "driver": driver,
         "mp3_seconds": round(mp3_length, 2),

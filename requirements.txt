@@ -1,5 +1,7 @@
-# 실행에 필요한 패키지 (Python 3.11 이상)
+# 실행에 필요한 패키지 (Python 3.11 ~ 3.15, 64비트)
 PySide6>=6.6
-pygame>=2.5
+# pygame-ce: pygame 의 후속판(코드는 그대로 import pygame). 원래 pygame 은 Python 3.13 까지만
+# Windows 설치 파일이 있어서 Python 3.14 이상에서는 설치(컴파일)에 실패한다.
+pygame-ce>=2.5.6
 holidays>=0.60
 icalendar>=5.0

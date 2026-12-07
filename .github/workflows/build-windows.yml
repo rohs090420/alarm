@@ -8,21 +8,39 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.14 이상은 원래 pygame 설치 파일이 없는 버전 (pygame-ce 로 해결했는지 확인)
+        python: ["3.12", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
+          allow-prereleases: true
 
+      # 사용자 PC 처럼 띄어쓰기와 한글이 들어간 폴더에서 build.bat 를 실행한다.
       - name: Build with build.bat (tests, PyInstaller, exe self-test)
-        shell: cmd
+        shell: pwsh
         env:
           CI: "true"
-        run: build.bat
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "바탕 화면\새 폴더\alarm"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item -Path "$env:GITHUB_WORKSPACE\*" -Destination $dest -Recurse -Force
+          Push-Location $dest
+          cmd /c build.bat
+          $rc = $LASTEXITCODE
+          Pop-Location
+          if (Test-Path "$dest\dist") {
+            Copy-Item -Path "$dest\dist" -Destination "$env:GITHUB_WORKSPACE\dist" -Recurse -Force
+          }
+          exit $rc
 
-      - name: Verify Chuseok 2026 in exe report
+      - name: Verify Chuseok 2026 and pygame-ce in exe report
         shell: pwsh
         run: |
           $r = Get-Content dist/selftest_report.json -Raw -Encoding utf8 | ConvertFrom-Json
@@ -31,12 +49,14 @@ jobs:
           foreach ($d in '2026-09-24','2026-09-25','2026-09-26') {
             if (-not $c.$d) { throw "Chuseok $d missing from exe holiday data" }
           }
-          "frozen=$($r.frozen) meipass=$($r.meipass)"
+          $a = $r.checks.audio.detail
+          if (-not $a.pygame_ce) { throw "exe is not using pygame-ce" }
+          "python=$($r.python) frozen=$($r.frozen) pygame=$($a.pygame) sdl=$($a.sdl)"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: AlarmApp-windows
+          name: AlarmApp-windows-py${{ matrix.python }}
           path: |
             dist/AlarmApp.exe
             dist/selftest_report.json

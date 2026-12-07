@@ -12,7 +12,7 @@ cd /d "%~dp0"
 set "APP_NAME=AlarmApp"
 set "VENV=.venv"
 
-rem ---- 1) Python 3.11 이상 찾기 ----
+rem ---- 1) Python 3.11 이상 찾기 (3.11 ~ 3.15 지원) ----
 set "PY="
 python -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)" > nul 2> nul && set "PY=python"
 if not defined PY (
@@ -22,6 +22,8 @@ if not defined PY (
     echo [오류] Python 3.11 이상이 필요합니다. https://www.python.org/downloads/ 에서 설치하세요.
     goto :fail
 )
+echo 사용할 Python:
+%PY% -c "import sys, platform; print('   ', sys.version.split()[0], platform.architecture()[0], sys.executable)"
 
 rem ---- 2) 가상환경 + 패키지 ----
 if not exist "%VENV%\Scripts\python.exe" (
@@ -31,7 +33,11 @@ if not exist "%VENV%\Scripts\python.exe" (
 set "PYTHON=%VENV%\Scripts\python.exe"
 echo [2/5] 패키지 설치 중...
 "%PYTHON%" -m pip install --upgrade pip > nul
-"%PYTHON%" -m pip install -r requirements.txt -r requirements-dev.txt || goto :fail
+rem  예전 버전에서 설치된 원래 pygame 이 남아 있으면 pygame-ce 와 파일이 겹치므로 먼저 지운다.
+"%PYTHON%" -m pip show pygame > nul 2> nul && "%PYTHON%" -m pip uninstall -y pygame pygame-ce
+rem  pygame-ce 와 PySide6 는 미리 만들어진 설치 파일(wheel)만 쓴다.
+rem  (없을 때 소스 컴파일을 시도하면 Visual Studio 가 필요하고 알아보기 힘든 오류가 난다)
+"%PYTHON%" -m pip install --only-binary=pygame-ce,PySide6 -r requirements.txt -r requirements-dev.txt || goto :pipfail
 
 rem ---- 3) 단위 테스트 ----
 if /i "%~1"=="--skip-tests" (
@@ -75,6 +81,14 @@ if not "%SELFTEST_RC%"=="0" (
 echo.
 echo 완료: dist\%APP_NAME%.exe
 goto :done
+
+:pipfail
+echo.
+echo [오류] 패키지 설치에 실패했습니다.
+echo   - 지원하는 Python: 3.11 ~ 3.15 (64비트). 위에 표시된 "사용할 Python" 버전을 확인하세요.
+echo   - 인터넷 연결(회사망 프록시 등)을 확인하세요.
+echo   - 그래도 안 되면 .venv 폴더를 지우고 build.bat 를 다시 실행하세요.
+goto :fail
 
 :fail
 echo.
